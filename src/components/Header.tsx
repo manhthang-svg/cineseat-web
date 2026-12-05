@@ -1,12 +1,14 @@
-import { Building2, Film, LoaderCircle, LogIn, LogOut, ShieldCheck, UserRound } from 'lucide-react'
+import { Building2, Film, Ticket, LoaderCircle, LogIn, LogOut, ShieldCheck, UserRound } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { Brand } from './Brand'
 import { LoginDialog } from './LoginDialog'
 
+export type AppTab = 'movies' | 'cinemas' | 'tickets'
+
 interface HeaderProps {
-  activeTab?: 'movies' | 'cinemas'
-  onTabChange?: (tab: 'movies' | 'cinemas') => void
+  activeTab?: AppTab
+  onTabChange?: (tab: AppTab) => void
   onAddMovie?: () => void
 }
 
@@ -37,7 +39,7 @@ export function Header({ activeTab = 'movies', onTabChange }: HeaderProps) {
         <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6 md:min-h-18 md:grid-cols-[1fr_auto_1fr] md:py-0 lg:px-8">
           <Brand />
 
-          <nav aria-label="Điều hướng chính" className="col-span-2 row-start-2 grid w-full min-w-0 grid-cols-2 items-center rounded-2xl bg-muted/70 p-1 md:col-span-1 md:col-start-2 md:row-start-1 md:flex md:w-auto">
+          <nav aria-label="Điều hướng chính" className={`col-span-2 row-start-2 grid w-full min-w-0 ${user ? 'grid-cols-3' : 'grid-cols-2'} items-center rounded-2xl bg-muted/70 p-1 md:col-span-1 md:col-start-2 md:row-start-1 md:flex md:w-auto`}>
             <button
               type="button"
               onClick={() => onTabChange?.('movies')}
@@ -57,6 +59,17 @@ export function Header({ activeTab = 'movies', onTabChange }: HeaderProps) {
               <span className="sm:hidden">Cụm rạp</span>
               <span className="hidden sm:inline">Cụm rạp & phòng chiếu</span>
             </button>
+            {user && (
+              <button
+                type="button"
+                onClick={() => onTabChange?.('tickets')}
+                aria-current={activeTab === 'tickets' ? 'page' : undefined}
+                className={navItemClass(activeTab === 'tickets')}
+              >
+                <Ticket aria-hidden="true" size={18} />
+                <span>Vé của tôi</span>
+              </button>
+            )}
           </nav>
 
           <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-1.5 justify-self-end sm:gap-2 md:col-start-3">

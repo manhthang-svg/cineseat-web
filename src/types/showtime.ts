@@ -65,3 +65,31 @@ export interface ShowtimeSeatMap {
   availableSeats: number
   seats: ShowtimeSeat[]
 }
+
+export interface BookedSeat {
+  seatId: number
+  rowLabel: string
+  seatNumber: number
+  seatType: SeatType
+  price: number
+}
+
+export interface BookingDetail {
+  bookingId: number
+  status: BookingStatus
+  totalAmount: number
+  createdAt: string
+  expiresAt: string
+  showtimeId: number
+  startTime: string
+  endTime: string
+  movieId: number
+  movieTitle: string
+  moviePosterUrl: string | null
+  cinemaName: string
+  cinemaAddress: string | null
+  roomName: string
+  seats: BookedSeat[]
+  paymentMethod: PaymentMethod | null
+  paidAt: string | null
+}
