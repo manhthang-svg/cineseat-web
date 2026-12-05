@@ -37,12 +37,18 @@ export interface ShowtimeSeat {
   status: ShowtimeSeatStatus
 }
 
-/** Response of POST /showtimes/{id}/holds. seatIds are ids of `seats` (ShowtimeSeat.seatId). */
-export interface SeatHold {
-  holdToken: string
+export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED'
+
+/**
+ * Response of POST /bookings: the seats are held for this booking until `expiresAt`.
+ * seatIds are ids of `seats` (ShowtimeSeat.seatId).
+ */
+export interface Booking {
+  bookingId: number
   showtimeId: number
+  status: BookingStatus
   seatIds: number[]
-  totalPrice: number
+  totalAmount: number
   expiresAt: string
 }
 

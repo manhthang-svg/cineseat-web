@@ -1,0 +1,74 @@
+import type { ErrorResponse } from '../types/auth'
+import type { ApiResponse } from '../types/movie'
+import type { Booking } from '../types/showtime'
+import { getCsrfHeader } from './auth-api'
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
+
+/** Error that keeps the HTTP status, so the UI can react to 401 / 409 differently. */
+export class BookingError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function parseBookingError(response: Response, fallback: string): Promise<BookingError> {
+  if (response.status === 401) {
+    return new BookingError(401, 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.')
+  }
+  try {
+    const payload = (await response.json()) as ErrorResponse
+    const message =
+      payload.details && Object.keys(payload.details).length > 0
+        ? Object.values(payload.details).join(', ')
+        : payload.message
+    return new BookingError(response.status, message || fallback)
+  } catch {
+    if (response.status === 409) return new BookingError(409, 'Ghế đã có người giữ hoặc đã bán.')
+    return new BookingError(response.status, fallback)
+  }
+}
+
+async function authHeaders(accessToken: string): Promise<Record<string, string>> {
+  return {
+    Accept: 'application/json',
+    Authorization: `Bearer ${accessToken}`,
+    ...(await getCsrfHeader()),
+  }
+}
+
+/**
+ * Holds the seats for 10 minutes and creates a PENDING booking with the same deadline.
+ * `seatIds` must be ShowtimeSeat.seatId, not ShowtimeSeat.id.
+ */
+export async function createBooking(
+  accessToken: string,
+  showtimeId: number,
+  seatIds: number[],
+): Promise<Booking> {
+  const response = await fetch(`${API_BASE_URL}/bookings`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { ...(await authHeaders(accessToken)), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ showtimeId, seatIds }),
+  })
+
+  if (!response.ok) throw await parseBookingError(response, 'Không thể giữ ghế. Vui lòng thử lại.')
+
+  const result = (await response.json()) as ApiResponse<Booking>
+  return result.data
+}
+
+/** Cancels a PENDING booking and frees its seats. Idempotent on the server. */
+export async function cancelBooking(accessToken: string, bookingId: number): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/bookings/${bookingId}/cancel`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: await authHeaders(accessToken),
+  })
+
+  if (!response.ok) throw await parseBookingError(response, 'Không thể hủy giữ ghế. Vui lòng thử lại.')
+}
