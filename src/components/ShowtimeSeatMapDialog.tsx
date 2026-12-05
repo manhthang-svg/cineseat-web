@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   Check,
+  CircleCheck,
   Clock,
   Heart,
   LoaderCircle,
@@ -13,15 +14,21 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
-import { BookingError, cancelBooking, createBooking } from '../lib/booking-api'
+import { BookingError, cancelBooking, createBooking, payBooking } from '../lib/booking-api'
 import { getShowtimeSeatMap } from '../lib/showtime-api'
-import type { Booking, ShowtimeSeat, ShowtimeSeatMap } from '../types/showtime'
+import type { Booking, PaymentMethod, ShowtimeSeat, ShowtimeSeatMap } from '../types/showtime'
 
 interface ShowtimeSeatMapDialogProps {
   open: boolean
   showtimeId: number | null
   onClose: () => void
 }
+
+const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
+  { value: 'E_WALLET', label: 'Ví điện tử' },
+  { value: 'CREDIT_CARD', label: 'Thẻ tín dụng' },
+  { value: 'BANK_TRANSFER', label: 'Chuyển khoản' },
+]
 
 function formatCountdown(ms: number): string {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000))
@@ -69,6 +76,12 @@ export function ShowtimeSeatMapDialog({
   const [isReleasing, setIsReleasing] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('E_WALLET')
+  const [simulateFailure, setSimulateFailure] = useState(false)
+  const [isPaying, setIsPaying] = useState(false)
+
+  const isPaid = hold?.status === 'CONFIRMED'
+  const isPending = hold?.status === 'PENDING'
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -115,22 +128,22 @@ export function ShowtimeSeatMapDialog({
 
   // Tick every second while holding, for the countdown.
   useEffect(() => {
-    if (!hold) return
+    if (!isPending) return
     setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [hold])
+  }, [isPending])
 
   const remainingMs = hold ? new Date(hold.expiresAt).getTime() - now : 0
 
   // The server frees the seats by itself when the hold expires; mirror that in the UI.
   useEffect(() => {
-    if (!hold || remainingMs > 0) return
+    if (!isPending || remainingMs > 0) return
     setHold(null)
     setSelectedSeatIds(new Set())
     setActionError('Đã hết thời gian giữ ghế. Vui lòng chọn lại.')
     void refreshSeatMap()
-  }, [hold, remainingMs, refreshSeatMap])
+  }, [isPending, remainingMs, refreshSeatMap])
 
   // Seats of the current hold, matched by seatId (what the hold API returns).
   const heldSeatIds = useMemo(() => new Set(hold?.seatIds ?? []), [hold])
@@ -228,9 +241,29 @@ export function ShowtimeSeatMapDialog({
     }
   }
 
+  const handlePay = async () => {
+    if (!hold || !isPending || !accessToken || isPaying) return
+
+    setIsPaying(true)
+    setActionError(null)
+    try {
+      setHold(await payBooking(accessToken, hold.bookingId, paymentMethod, simulateFailure))
+      await refreshSeatMap()
+    } catch (payError: unknown) {
+      setActionError(payError instanceof Error ? payError.message : 'Thanh toán thất bại. Vui lòng thử lại.')
+      if (payError instanceof BookingError && payError.status === 409) {
+        setHold(null)
+        setSelectedSeatIds(new Set())
+        await refreshSeatMap()
+      }
+    } finally {
+      setIsPaying(false)
+    }
+  }
+
   // Leaving the dialog while holding gives the seats back right away instead of after 10 minutes.
   const handleClose = () => {
-    if (hold && accessToken) {
+    if (isPending && hold && accessToken) {
       void cancelBooking(accessToken, hold.bookingId).catch(() => {
         // Best effort: the booking still expires on the server by itself.
       })
@@ -436,14 +469,56 @@ export function ShowtimeSeatMapDialog({
               </div>
             )}
 
+            {isPaid && hold && (
+              <div
+                role="status"
+                className="mt-6 flex items-start gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-400"
+              >
+                <CircleCheck aria-hidden="true" size={18} className="mt-0.5 shrink-0" />
+                <span>
+                  <strong>Đặt vé thành công!</strong> Mã đơn #{hold.bookingId}. Chúc bạn xem phim vui vẻ.
+                </span>
+              </div>
+            )}
+
+            {isPending && (
+              <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl border border-border bg-card p-4 text-sm">
+                <label className="flex items-center gap-2 font-semibold">
+                  Phương thức
+                  <select
+                    value={paymentMethod}
+                    disabled={isPaying}
+                    onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)}
+                    className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm font-medium"
+                  >
+                    {PAYMENT_METHODS.map((method) => (
+                      <option key={method.value} value={method.value}>
+                        {method.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={simulateFailure}
+                    disabled={isPaying}
+                    onChange={(event) => setSimulateFailure(event.target.checked)}
+                    className="size-4 accent-destructive"
+                  />
+                  Giả lập thanh toán thất bại
+                </label>
+              </div>
+            )}
+
             {/* Checkout & Selection Footer */}
             <div className="mt-6 flex flex-col gap-4 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    {hold ? 'Ghế đang giữ cho bạn' : 'Ghế đã chọn'}
+                    {isPaid ? 'Ghế đã đặt' : hold ? 'Ghế đang giữ cho bạn' : 'Ghế đã chọn'}
                   </p>
-                  {hold && (
+                  {isPending && (
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-extrabold tabular-nums ${
                         remainingMs <= 60_000
@@ -482,11 +557,15 @@ export function ShowtimeSeatMapDialog({
                   </p>
                 </div>
 
-                {hold ? (
+                {isPaid ? (
+                  <button type="button" onClick={handleClose} className="btn-primary min-h-12 px-6 text-sm font-extrabold">
+                    <Check aria-hidden="true" size={16} /> Hoàn tất
+                  </button>
+                ) : hold ? (
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
                       type="button"
-                      disabled={isReleasing}
+                      disabled={isReleasing || isPaying}
                       onClick={handleReleaseHold}
                       className="btn-secondary min-h-12 px-5 text-sm font-bold"
                     >
@@ -499,11 +578,16 @@ export function ShowtimeSeatMapDialog({
                     </button>
                     <button
                       type="button"
-                      disabled
-                      title="Thanh toán sẽ có ở bước tiếp theo"
+                      disabled={isPaying || isReleasing}
+                      onClick={handlePay}
                       className="btn-primary min-h-12 px-6 text-sm font-extrabold"
                     >
-                      <Ticket aria-hidden="true" size={16} /> Thanh toán (sắp có)
+                      {isPaying ? (
+                        <LoaderCircle aria-hidden="true" size={16} className="animate-spin" />
+                      ) : (
+                        <Ticket aria-hidden="true" size={16} />
+                      )}
+                      Thanh toán
                     </button>
                   </div>
                 ) : (

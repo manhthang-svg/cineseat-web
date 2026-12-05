@@ -1,6 +1,6 @@
 import type { ErrorResponse } from '../types/auth'
 import type { ApiResponse } from '../types/movie'
-import type { Booking } from '../types/showtime'
+import type { Booking, PaymentMethod } from '../types/showtime'
 import { getCsrfHeader } from './auth-api'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -71,4 +71,23 @@ export async function cancelBooking(accessToken: string, bookingId: number): Pro
   })
 
   if (!response.ok) throw await parseBookingError(response, 'Không thể hủy giữ ghế. Vui lòng thử lại.')
+}
+
+export async function payBooking(
+  accessToken: string,
+  bookingId: number,
+  paymentMethod: PaymentMethod,
+  simulateFailure: boolean,
+): Promise<Booking> {
+  const response = await fetch(`${API_BASE_URL}/bookings/${bookingId}/pay`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { ...(await authHeaders(accessToken)), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paymentMethod, simulate: simulateFailure ? 'FAILED' : 'SUCCESS' }),
+  })
+
+  if (!response.ok) throw await parseBookingError(response, 'Thanh toán thất bại. Vui lòng thử lại.')
+
+  const result = (await response.json()) as ApiResponse<Booking>
+  return result.data
 }
