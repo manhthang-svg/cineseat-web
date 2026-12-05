@@ -11,15 +11,22 @@ import {
   Ticket,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { getShowtimeSeatMap } from '../lib/showtime-api'
-import type { ShowtimeSeat, ShowtimeSeatMap } from '../types/showtime'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useAuth } from '../context/AuthContext'
+import { getShowtimeSeatMap, holdSeats, releaseSeatHold, SeatHoldError } from '../lib/showtime-api'
+import type { SeatHold, ShowtimeSeat, ShowtimeSeatMap } from '../types/showtime'
 
 interface ShowtimeSeatMapDialogProps {
   open: boolean
   showtimeId: number | null
   onClose: () => void
-  onBookSuccess?: (selectedSeats: ShowtimeSeat[], totalPrice: number) => void
+}
+
+function formatCountdown(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
 }
 
 const currencyFormatter = new Intl.NumberFormat('vi-VN', {
@@ -44,14 +51,23 @@ export function ShowtimeSeatMapDialog({
   open,
   showtimeId,
   onClose,
-  onBookSuccess,
 }: ShowtimeSeatMapDialogProps) {
+  const { accessToken } = useAuth()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const [seatMap, setSeatMap] = useState<ShowtimeSeatMap | null>(null)
+  // Keyed by ShowtimeSeat.id (unique per showtime seat) for the UI only.
+  // The hold API receives ShowtimeSeat.seatId instead.
   const [selectedSeatIds, setSelectedSeatIds] = useState<Set<number>>(new Set())
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [retryKey, setRetryKey] = useState(0)
+
+  // Current hold of this user (null = still choosing seats).
+  const [hold, setHold] = useState<SeatHold | null>(null)
+  const [isHolding, setIsHolding] = useState(false)
+  const [isReleasing, setIsReleasing] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -68,6 +84,8 @@ export function ShowtimeSeatMapDialog({
     setError(null)
     setSeatMap(null)
     setSelectedSeatIds(new Set())
+    setHold(null)
+    setActionError(null)
 
     getShowtimeSeatMap(showtimeId, controller.signal)
       .then((data) => {
@@ -83,6 +101,38 @@ export function ShowtimeSeatMapDialog({
 
     return () => controller.abort()
   }, [open, showtimeId, retryKey])
+
+  // Reload seat statuses without the full-screen loader (after hold / release / expiry).
+  const refreshSeatMap = useCallback(async () => {
+    if (!showtimeId) return
+    try {
+      setSeatMap(await getShowtimeSeatMap(showtimeId))
+    } catch {
+      // Keep the current map; the next action or reopen will try again.
+    }
+  }, [showtimeId])
+
+  // Tick every second while holding, for the countdown.
+  useEffect(() => {
+    if (!hold) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hold])
+
+  const remainingMs = hold ? new Date(hold.expiresAt).getTime() - now : 0
+
+  // The server frees the seats by itself when the hold expires; mirror that in the UI.
+  useEffect(() => {
+    if (!hold || remainingMs > 0) return
+    setHold(null)
+    setSelectedSeatIds(new Set())
+    setActionError('Đã hết thời gian giữ ghế. Vui lòng chọn lại.')
+    void refreshSeatMap()
+  }, [hold, remainingMs, refreshSeatMap])
+
+  // Seats of the current hold, matched by seatId (what the hold API returns).
+  const heldSeatIds = useMemo(() => new Set(hold?.seatIds ?? []), [hold])
 
   // Group seats by rowLabel
   const seatRows = useMemo(() => {
@@ -101,18 +151,24 @@ export function ShowtimeSeatMapDialog({
     }))
   }, [seatMap])
 
-  // Selected seats list & total price
+  const isSeatSelected = useCallback(
+    (seat: ShowtimeSeat) => (hold ? heldSeatIds.has(seat.seatId) : selectedSeatIds.has(seat.id)),
+    [hold, heldSeatIds, selectedSeatIds],
+  )
+
+  // Selected (or held) seats list & total price
   const selectedSeats = useMemo(() => {
     if (!seatMap?.seats) return []
-    return seatMap.seats.filter((seat) => selectedSeatIds.has(seat.id))
-  }, [seatMap, selectedSeatIds])
+    return seatMap.seats.filter(isSeatSelected)
+  }, [seatMap, isSeatSelected])
 
   const totalPrice = useMemo(() => {
+    if (hold) return Number(hold.totalPrice)
     return selectedSeats.reduce((sum, seat) => sum + Number(seat.price), 0)
-  }, [selectedSeats])
+  }, [hold, selectedSeats])
 
   const toggleSeat = (seat: ShowtimeSeat) => {
-    if (seat.status !== 'AVAILABLE') return
+    if (hold || seat.status !== 'AVAILABLE') return
 
     setSelectedSeatIds((prev) => {
       const next = new Set(prev)
@@ -125,11 +181,61 @@ export function ShowtimeSeatMapDialog({
     })
   }
 
-  const handleCheckout = () => {
-    if (selectedSeats.length === 0) return
-    if (onBookSuccess) {
-      onBookSuccess(selectedSeats, totalPrice)
+  const handleHoldSeats = async () => {
+    if (!showtimeId || selectedSeats.length === 0 || isHolding) return
+    if (!accessToken) {
+      setActionError('Vui lòng đăng nhập để giữ ghế.')
+      return
     }
+
+    setIsHolding(true)
+    setActionError(null)
+    try {
+      const result = await holdSeats(
+        accessToken,
+        showtimeId,
+        selectedSeats.map((seat) => seat.seatId),
+      )
+      setHold(result)
+      await refreshSeatMap()
+    } catch (holdError: unknown) {
+      setActionError(holdError instanceof Error ? holdError.message : 'Không thể giữ ghế. Vui lòng thử lại.')
+      if (holdError instanceof SeatHoldError && holdError.status === 409) {
+        // Someone took a seat first: show the latest statuses and let the user choose again.
+        setSelectedSeatIds(new Set())
+        await refreshSeatMap()
+      }
+    } finally {
+      setIsHolding(false)
+    }
+  }
+
+  const handleReleaseHold = async () => {
+    if (!hold || !accessToken || isReleasing) return
+
+    setIsReleasing(true)
+    setActionError(null)
+    try {
+      await releaseSeatHold(accessToken, hold.showtimeId, hold.holdToken)
+      setHold(null)
+      setSelectedSeatIds(new Set())
+      await refreshSeatMap()
+    } catch (releaseError: unknown) {
+      setActionError(releaseError instanceof Error ? releaseError.message : 'Không thể hủy giữ ghế.')
+    } finally {
+      setIsReleasing(false)
+    }
+  }
+
+  // Leaving the dialog while holding gives the seats back right away instead of after 10 minutes.
+  const handleClose = () => {
+    if (hold && accessToken) {
+      void releaseSeatHold(accessToken, hold.showtimeId, hold.holdToken).catch(() => {
+        // Best effort: the hold still expires on the server by itself.
+      })
+    }
+    setHold(null)
+    onClose()
   }
 
   const getSeatBadgeColor = (seat: ShowtimeSeat, isSelected: boolean) => {
@@ -165,16 +271,16 @@ export function ShowtimeSeatMapDialog({
       className="login-dialog m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-4xl overflow-y-auto rounded-3xl border border-border bg-card p-0 text-card-foreground shadow-2xl backdrop:bg-black/60"
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        handleClose()
       }}
       onClose={() => {
-        if (open) onClose()
+        if (open) handleClose()
       }}
     >
       <div className="relative p-5 sm:p-7">
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           className="absolute right-4 top-4 grid size-11 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Đóng sơ đồ ghế"
         >
@@ -248,8 +354,8 @@ export function ShowtimeSeatMapDialog({
                     {/* Seats in Row */}
                     <div className="flex items-center gap-1.5 sm:gap-2">
                       {seats.map((seat) => {
-                        const isSelected = selectedSeatIds.has(seat.id)
-                        const isAvailable = seat.status === 'AVAILABLE'
+                        const isSelected = isSeatSelected(seat)
+                        const isAvailable = !hold && seat.status === 'AVAILABLE'
 
                         return (
                           <button
@@ -319,10 +425,37 @@ export function ShowtimeSeatMapDialog({
               </div>
             </div>
 
+            {actionError && (
+              <div
+                role="alert"
+                className="mt-6 flex items-start gap-2.5 rounded-2xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+              >
+                <AlertCircle aria-hidden="true" size={18} className="mt-0.5 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
             {/* Checkout & Selection Footer */}
             <div className="mt-6 flex flex-col gap-4 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
               <div className="min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Ghế đã chọn</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    {hold ? 'Ghế đang giữ cho bạn' : 'Ghế đã chọn'}
+                  </p>
+                  {hold && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-extrabold tabular-nums ${
+                        remainingMs <= 60_000
+                          ? 'bg-destructive/10 text-destructive'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                      }`}
+                      aria-live="off"
+                      title="Thời gian giữ ghế còn lại"
+                    >
+                      <Clock aria-hidden="true" size={12} /> {formatCountdown(remainingMs)}
+                    </span>
+                  )}
+                </div>
                 {selectedSeats.length > 0 ? (
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     {selectedSeats.map((seat) => (
@@ -348,14 +481,45 @@ export function ShowtimeSeatMapDialog({
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={selectedSeats.length === 0}
-                  onClick={handleCheckout}
-                  className="btn-primary min-h-12 px-6 text-sm font-extrabold shadow-lg"
-                >
-                  <Sparkles size={16} /> Tiếp tục đặt vé ({selectedSeats.length})
-                </button>
+                {hold ? (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={isReleasing}
+                      onClick={handleReleaseHold}
+                      className="btn-secondary min-h-12 px-5 text-sm font-bold"
+                    >
+                      {isReleasing ? (
+                        <LoaderCircle aria-hidden="true" size={16} className="animate-spin" />
+                      ) : (
+                        <X aria-hidden="true" size={16} />
+                      )}
+                      Hủy giữ ghế
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      title="Thanh toán sẽ có ở bước tiếp theo"
+                      className="btn-primary min-h-12 px-6 text-sm font-extrabold"
+                    >
+                      <Ticket aria-hidden="true" size={16} /> Thanh toán (sắp có)
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={selectedSeats.length === 0 || isHolding}
+                    onClick={handleHoldSeats}
+                    className="btn-primary min-h-12 px-6 text-sm font-extrabold shadow-lg"
+                  >
+                    {isHolding ? (
+                      <LoaderCircle aria-hidden="true" size={16} className="animate-spin" />
+                    ) : (
+                      <Sparkles aria-hidden="true" size={16} />
+                    )}
+                    Giữ ghế ({selectedSeats.length})
+                  </button>
+                )}
               </div>
             </div>
           </div>

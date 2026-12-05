@@ -37,6 +37,15 @@ export interface ShowtimeSeat {
   status: ShowtimeSeatStatus
 }
 
+/** Response of POST /showtimes/{id}/holds. seatIds are ids of `seats` (ShowtimeSeat.seatId). */
+export interface SeatHold {
+  holdToken: string
+  showtimeId: number
+  seatIds: number[]
+  totalPrice: number
+  expiresAt: string
+}
+
 export interface ShowtimeSeatMap {
   showtimeId: number
   movieTitle: string

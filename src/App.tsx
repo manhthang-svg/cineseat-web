@@ -15,7 +15,7 @@ import { useAuth } from './context/AuthContext'
 import { useDebouncedValue } from './hooks/useDebouncedValue'
 import { browseMovies } from './lib/api'
 import type { Movie, MovieSort, PageResponse } from './types/movie'
-import type { ShowtimeSeat, ShowtimeView } from './types/showtime'
+import type { ShowtimeView } from './types/showtime'
 
 const PAGE_SIZE = 12
 
@@ -118,14 +118,6 @@ function App() {
   const handleSelectShowtime = (showtime: ShowtimeView) => {
     setSelectedShowtimeId(showtime.id)
     setSeatMapDialogOpen(true)
-  }
-
-  const handleBookSuccess = (selectedSeats: ShowtimeSeat[], totalPrice: number) => {
-    setSeatMapDialogOpen(false)
-    setShowtimesDialogOpen(false)
-    const seatNames = selectedSeats.map((s) => `${s.rowLabel}${s.seatNumber}`).join(', ')
-    const formattedPrice = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(totalPrice)
-    showToast(`Đã chọn ${selectedSeats.length} ghế (${seatNames}) thành công! Tổng tiền: ${formattedPrice}`)
   }
 
   const handleOpenCreate = () => {
@@ -300,7 +292,6 @@ function App() {
         open={seatMapDialogOpen}
         showtimeId={selectedShowtimeId}
         onClose={() => setSeatMapDialogOpen(false)}
-        onBookSuccess={handleBookSuccess}
       />
 
       {/* Admin Dialogs */}
