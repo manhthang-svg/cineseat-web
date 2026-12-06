@@ -2,7 +2,8 @@ import { CheckCircle2, Film, Plus, RotateCcw, ShieldCheck, SlidersHorizontal } f
 import { useDeferredValue, useEffect, useState } from 'react'
 import { CinemaSection } from './components/CinemaSection'
 import { DeleteConfirmDialog } from './components/DeleteConfirmDialog'
-import { Header } from './components/Header'
+import { Header, type AppTab } from './components/Header'
+import { MyBookingsSection } from './components/MyBookingsSection'
 import { Hero } from './components/Hero'
 import { MovieCard } from './components/MovieCard'
 import { MovieDetailDialog } from './components/MovieDetailDialog'
@@ -30,8 +31,9 @@ const emptyPage: PageResponse<Movie> = {
 }
 
 function App() {
-  const { isAdmin } = useAuth()
-  const [activeTab, setActiveTab] = useState<'movies' | 'cinemas'>('movies')
+  const { isAdmin, user } = useAuth()
+  const [activeTab, setActiveTab] = useState<AppTab>('movies')
+  const currentTab: AppTab = activeTab === 'tickets' && !user ? 'movies' : activeTab
 
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
@@ -65,7 +67,7 @@ function App() {
   }
 
   useEffect(() => {
-    if (activeTab !== 'movies') return
+    if (currentTab !== 'movies') return
 
     const controller = new AbortController()
     setIsLoading(true)
@@ -82,7 +84,7 @@ function App() {
       })
 
     return () => controller.abort()
-  }, [activeTab, debouncedQuery, page, retryKey, sort])
+  }, [currentTab, debouncedQuery, page, retryKey, sort])
 
   const handleQueryChange = (nextQuery: string) => {
     setQuery(nextQuery)
@@ -163,13 +165,15 @@ function App() {
       )}
 
       <Header
-        activeTab={activeTab}
+        activeTab={currentTab}
         onTabChange={setActiveTab}
         onAddMovie={handleOpenCreate}
       />
 
       <main id="main-content">
-        {activeTab === 'movies' ? (
+        {currentTab === 'tickets' ? (
+          <MyBookingsSection onShowToast={showToast} />
+        ) : currentTab === 'movies' ? (
           <>
             <Hero
               query={query}

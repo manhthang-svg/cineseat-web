@@ -1,6 +1,6 @@
 import type { ErrorResponse } from '../types/auth'
-import type { ApiResponse } from '../types/movie'
-import type { Booking, PaymentMethod } from '../types/showtime'
+import type { ApiResponse, PageResponse } from '../types/movie'
+import type { Booking, BookingDetail, PaymentMethod } from '../types/showtime'
 import { getCsrfHeader } from './auth-api'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -89,5 +89,24 @@ export async function payBooking(
   if (!response.ok) throw await parseBookingError(response, 'Thanh toán thất bại. Vui lòng thử lại.')
 
   const result = (await response.json()) as ApiResponse<Booking>
+  return result.data
+}
+
+export async function getMyBookings(
+  accessToken: string,
+  page: number,
+  size: number,
+  signal?: AbortSignal,
+): Promise<PageResponse<BookingDetail>> {
+  const params = new URLSearchParams({ page: String(page), size: String(size) })
+  const response = await fetch(`${API_BASE_URL}/bookings/me?${params}`, {
+    credentials: 'include',
+    headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+    signal,
+  })
+
+  if (!response.ok) throw await parseBookingError(response, 'Không thể tải danh sách vé. Vui lòng thử lại.')
+
+  const result = (await response.json()) as ApiResponse<PageResponse<BookingDetail>>
   return result.data
 }
