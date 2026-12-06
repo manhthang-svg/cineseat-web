@@ -13,8 +13,9 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
-import { getShowtimeSeatMap, holdSeats, releaseSeatHold, SeatHoldError } from '../lib/showtime-api'
-import type { SeatHold, ShowtimeSeat, ShowtimeSeatMap } from '../types/showtime'
+import { BookingError, cancelBooking, createBooking } from '../lib/booking-api'
+import { getShowtimeSeatMap } from '../lib/showtime-api'
+import type { Booking, ShowtimeSeat, ShowtimeSeatMap } from '../types/showtime'
 
 interface ShowtimeSeatMapDialogProps {
   open: boolean
@@ -62,8 +63,8 @@ export function ShowtimeSeatMapDialog({
   const [error, setError] = useState<string | null>(null)
   const [retryKey, setRetryKey] = useState(0)
 
-  // Current hold of this user (null = still choosing seats).
-  const [hold, setHold] = useState<SeatHold | null>(null)
+  // Pending booking that holds this user's seats (null = still choosing seats).
+  const [hold, setHold] = useState<Booking | null>(null)
   const [isHolding, setIsHolding] = useState(false)
   const [isReleasing, setIsReleasing] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -163,7 +164,7 @@ export function ShowtimeSeatMapDialog({
   }, [seatMap, isSeatSelected])
 
   const totalPrice = useMemo(() => {
-    if (hold) return Number(hold.totalPrice)
+    if (hold) return Number(hold.totalAmount)
     return selectedSeats.reduce((sum, seat) => sum + Number(seat.price), 0)
   }, [hold, selectedSeats])
 
@@ -191,16 +192,16 @@ export function ShowtimeSeatMapDialog({
     setIsHolding(true)
     setActionError(null)
     try {
-      const result = await holdSeats(
+      const booking = await createBooking(
         accessToken,
         showtimeId,
         selectedSeats.map((seat) => seat.seatId),
       )
-      setHold(result)
+      setHold(booking)
       await refreshSeatMap()
     } catch (holdError: unknown) {
       setActionError(holdError instanceof Error ? holdError.message : 'Không thể giữ ghế. Vui lòng thử lại.')
-      if (holdError instanceof SeatHoldError && holdError.status === 409) {
+      if (holdError instanceof BookingError && holdError.status === 409) {
         // Someone took a seat first: show the latest statuses and let the user choose again.
         setSelectedSeatIds(new Set())
         await refreshSeatMap()
@@ -216,7 +217,7 @@ export function ShowtimeSeatMapDialog({
     setIsReleasing(true)
     setActionError(null)
     try {
-      await releaseSeatHold(accessToken, hold.showtimeId, hold.holdToken)
+      await cancelBooking(accessToken, hold.bookingId)
       setHold(null)
       setSelectedSeatIds(new Set())
       await refreshSeatMap()
@@ -230,8 +231,8 @@ export function ShowtimeSeatMapDialog({
   // Leaving the dialog while holding gives the seats back right away instead of after 10 minutes.
   const handleClose = () => {
     if (hold && accessToken) {
-      void releaseSeatHold(accessToken, hold.showtimeId, hold.holdToken).catch(() => {
-        // Best effort: the hold still expires on the server by itself.
+      void cancelBooking(accessToken, hold.bookingId).catch(() => {
+        // Best effort: the booking still expires on the server by itself.
       })
     }
     setHold(null)
