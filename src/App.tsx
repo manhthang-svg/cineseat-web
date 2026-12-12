@@ -1,24 +1,30 @@
-import { CheckCircle2, Film, Plus, RotateCcw, ShieldCheck, SlidersHorizontal } from 'lucide-react'
-import { useDeferredValue, useEffect, useState } from 'react'
+import { Film, LoaderCircle, Plus, RotateCcw } from 'lucide-react'
+import { useDeferredValue, useEffect, useRef, useState } from 'react'
+import { AppHeader, type AppTab } from './components/AppHeader'
 import { CinemaSection } from './components/CinemaSection'
 import { DeleteConfirmDialog } from './components/DeleteConfirmDialog'
-import { Header, type AppTab } from './components/Header'
-import { MyBookingsSection } from './components/MyBookingsSection'
-import { Hero } from './components/Hero'
-import { MovieCard } from './components/MovieCard'
+import { LoginDialog } from './components/LoginDialog'
+import { MovieCard, MovieCardSkeleton, type MovieCardActions } from './components/MovieCard'
 import { MovieDetailDialog } from './components/MovieDetailDialog'
 import { MovieFormDialog } from './components/MovieFormDialog'
-import { MovieSkeleton } from './components/MovieSkeleton'
 import { MovieShowtimesDialog } from './components/MovieShowtimesDialog'
+import { MyBookingsSection } from './components/MyBookingsSection'
 import { ShowtimeSeatMapDialog } from './components/ShowtimeSeatMapDialog'
-import { Pagination } from './components/Pagination'
 import { useAuth } from './context/AuthContext'
 import { useDebouncedValue } from './hooks/useDebouncedValue'
+import { useLikedMovies } from './hooks/useLikedMovies'
 import { browseMovies } from './lib/api'
 import type { Movie, MovieSort, PageResponse } from './types/movie'
 import type { ShowtimeView } from './types/showtime'
 
-const PAGE_SIZE = 12
+const PAGE_SIZE = 15
+
+const SORT_OPTIONS: { value: MovieSort; label: string }[] = [
+  { value: 'LATEST', label: 'Mới phát hành' },
+  { value: 'OLDEST', label: 'Cũ nhất' },
+  { value: 'TITLE_ASC', label: 'Tên A–Z' },
+  { value: 'TITLE_DESC', label: 'Tên Z–A' },
+]
 
 const emptyPage: PageResponse<Movie> = {
   content: [],
@@ -33,19 +39,23 @@ const emptyPage: PageResponse<Movie> = {
 function App() {
   const { isAdmin, user } = useAuth()
   const [activeTab, setActiveTab] = useState<AppTab>('movies')
-  const currentTab: AppTab = activeTab === 'tickets' && !user ? 'movies' : activeTab
+  const currentTab: AppTab =
+    (activeTab === 'tickets' && !user) || (activeTab === 'cinemas' && !isAdmin) ? 'movies' : activeTab
+  const [loginOpen, setLoginOpen] = useState(false)
 
   const [query, setQuery] = useState('')
   const deferredQuery = useDeferredValue(query)
   const debouncedQuery = useDebouncedValue(deferredQuery, 350)
   const [sort, setSort] = useState<MovieSort>('LATEST')
   const [page, setPage] = useState(0)
-  const [movies, setMovies] = useState<PageResponse<Movie>>(emptyPage)
+  const [pageInfo, setPageInfo] = useState<PageResponse<Movie>>(emptyPage)
+  const [movies, setMovies] = useState<Movie[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [retryKey, setRetryKey] = useState(0)
+  const { liked, toggle: toggleLike } = useLikedMovies()
+  const sentinelRef = useRef<HTMLDivElement>(null)
 
-  // Dialog States
   const [detailDialogOpen, setDetailDialogOpen] = useState(false)
   const [movieForDetail, setMovieForDetail] = useState<Movie | null>(null)
   const [showtimesDialogOpen, setShowtimesDialogOpen] = useState(false)
@@ -58,7 +68,6 @@ function App() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [movieToDelete, setMovieToDelete] = useState<Movie | null>(null)
 
-  // Toast feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
   const showToast = (message: string) => {
@@ -74,7 +83,14 @@ function App() {
     setError(null)
 
     browseMovies({ query: debouncedQuery, page, size: PAGE_SIZE, sort, signal: controller.signal })
-      .then(setMovies)
+      .then((data) => {
+        setPageInfo(data)
+        setMovies((current) => {
+          if (data.page === 0) return data.content
+          const known = new Set(current.map((movie) => movie.id))
+          return [...current, ...data.content.filter((movie) => !known.has(movie.id))]
+        })
+      })
       .catch((requestError: unknown) => {
         if (requestError instanceof DOMException && requestError.name === 'AbortError') return
         setError(requestError instanceof Error ? requestError.message : 'Đã xảy ra lỗi không xác định.')
@@ -86,6 +102,23 @@ function App() {
     return () => controller.abort()
   }, [currentTab, debouncedQuery, page, retryKey, sort])
 
+  const canLoadMore = !isLoading && !error && !pageInfo.last && movies.length > 0
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current
+    if (!sentinel || !canLoadMore) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0]?.isIntersecting) setPage((current) => current + 1)
+    }, { rootMargin: '600px 0px' })
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [canLoadMore])
+
+  const reload = () => {
+    setPage(0)
+    setRetryKey((key) => key + 1)
+  }
+
   const handleQueryChange = (nextQuery: string) => {
     setQuery(nextQuery)
     setPage(0)
@@ -96,15 +129,9 @@ function App() {
     setPage(0)
   }
 
-  const handlePageChange = (nextPage: number) => {
-    setPage(nextPage)
-    document.getElementById('movies')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-
-  const resetFilters = () => {
-    setQuery('')
-    setSort('LATEST')
-    setPage(0)
+  const handleTabChange = (tab: AppTab) => {
+    setActiveTab(tab)
+    window.scrollTo({ top: 0 })
   }
 
   const handleOpenDetail = (movie: Movie) => {
@@ -140,14 +167,28 @@ function App() {
   }
 
   const handleFormSuccess = (savedMovie: Movie) => {
-    setRetryKey((key) => key + 1)
-    showToast(formMode === 'create' ? `Đã thêm phim “${savedMovie.title}” thành công!` : `Đã cập nhật phim “${savedMovie.title}” thành công!`)
+    reload()
+    showToast(formMode === 'create' ? `Đã thêm phim “${savedMovie.title}”.` : `Đã cập nhật phim “${savedMovie.title}”.`)
   }
 
   const handleDeleteSuccess = () => {
-    setRetryKey((key) => key + 1)
-    showToast('Đã xóa phim thành công khỏi hệ thống!')
+    reload()
+    showToast('Đã xóa phim.')
   }
+
+  const cardActions: MovieCardActions = {
+    isAdmin,
+    liked,
+    onToggleLike: toggleLike,
+    onViewDetails: handleOpenDetail,
+    onBook: handleOpenShowtimes,
+    onEdit: handleOpenEdit,
+    onDelete: handleOpenDelete,
+  }
+
+  const isBrowsing = !debouncedQuery
+  const isFirstLoad = isLoading && movies.length === 0
+  const isEmpty = !isLoading && !error && movies.length === 0
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
@@ -155,126 +196,88 @@ function App() {
         Bỏ qua điều hướng
       </a>
 
-      {toastMessage && (
-        <div role="status" aria-live="polite" aria-atomic="true" className="toast-enter fixed inset-x-4 bottom-4 z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-950 px-4 py-3.5 text-sm font-semibold text-emerald-50 shadow-2xl sm:inset-x-auto sm:bottom-6 sm:right-6 sm:mx-0">
-          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-emerald-400/15">
-            <CheckCircle2 aria-hidden="true" size={19} className="text-emerald-300" />
-          </span>
-          <span>{toastMessage}</span>
-        </div>
-      )}
-
-      <Header
+      <AppHeader
         activeTab={currentTab}
-        onTabChange={setActiveTab}
+        query={query}
+        onTabChange={handleTabChange}
+        onQueryChange={handleQueryChange}
         onAddMovie={handleOpenCreate}
+        onLogin={() => setLoginOpen(true)}
       />
 
-      <main id="main-content">
+      <main id="main-content" className={user ? 'pb-[calc(56px+env(safe-area-inset-bottom))] md:pb-0' : ''}>
         {currentTab === 'tickets' ? (
           <MyBookingsSection onShowToast={showToast} />
-        ) : currentTab === 'movies' ? (
-          <>
-            <Hero
-              query={query}
-              onQueryChange={handleQueryChange}
-              onSearchSubmit={() => document.getElementById('movies')?.scrollIntoView({ behavior: 'smooth' })}
-              featuredMovies={movies.content}
-              onViewDetails={handleOpenDetail}
-            />
-
-            <section id="movies" className="scroll-mt-28 py-12 sm:py-16" aria-labelledby="movies-heading">
-              <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-                <div className="surface-panel mb-7 flex flex-col gap-5 rounded-3xl p-5 sm:flex-row sm:items-end sm:justify-between sm:p-6">
-                  <div>
-                    <div className="flex items-center gap-2.5">
-                      <p className="section-kicker">Đang chiếu tại rạp</p>
-                      {isAdmin && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2.5 py-0.5 text-xs font-bold text-primary">
-                          <ShieldCheck size={13} /> Chế độ Quản trị viên
-                        </span>
-                      )}
-                    </div>
-                    <h2 id="movies-heading" className="mt-1.5 text-2xl font-extrabold tracking-tight sm:text-3xl">
-                      {debouncedQuery ? `Kết quả cho “${debouncedQuery}”` : 'Khám phá phim mới'}
-                    </h2>
-                    <p className="mt-2 text-sm text-muted-foreground" aria-live="polite" aria-atomic="true">
-                      {isLoading ? 'Đang tải danh sách phim…' : `${movies.totalElements} phim được tìm thấy`}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-col gap-3 min-[420px]:flex-row min-[420px]:flex-wrap min-[420px]:items-center">
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={handleOpenCreate}
-                        className="btn-primary min-h-11 px-4 py-2 text-xs shadow-md"
-                      >
-                        <Plus size={18} />
-                        Thêm phim mới
-                      </button>
-                    )}
-
-                    <div className="flex items-center gap-2 rounded-2xl border border-border bg-card px-2.5 shadow-sm">
-                      <SlidersHorizontal aria-hidden="true" className="text-primary" size={18} />
-                      <label htmlFor="movie-sort" className="text-sm font-semibold text-muted-foreground">Sắp xếp</label>
-                      <select
-                        id="movie-sort"
-                        value={sort}
-                        onChange={(event) => handleSortChange(event.target.value as MovieSort)}
-                        className="min-h-11 min-w-0 flex-1 cursor-pointer border-0 bg-transparent px-1 text-sm font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring min-[420px]:min-w-36"
-                      >
-                        <option value="LATEST">Mới phát hành</option>
-                        <option value="OLDEST">Cũ nhất</option>
-                        <option value="TITLE_ASC">Tên A–Z</option>
-                        <option value="TITLE_DESC">Tên Z–A</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-
-                {error ? (
-                  <ErrorState message={error} onRetry={() => setRetryKey((key) => key + 1)} />
-                ) : isLoading ? (
-                  <div className="movie-grid" aria-label="Đang tải phim" aria-busy="true">
-                    {Array.from({ length: 8 }, (_, index) => <MovieSkeleton key={index} />)}
-                  </div>
-                ) : movies.content.length === 0 ? (
-                  <EmptyState hasQuery={Boolean(debouncedQuery)} onReset={resetFilters} onAddMovie={isAdmin ? handleOpenCreate : undefined} />
-                ) : (
-                  <>
-                    <div className="movie-grid">
-                      {movies.content.map((movie) => (
-                        <MovieCard
-                          key={movie.id}
-                          movie={movie}
-                          isAdmin={isAdmin}
-                          onViewDetails={handleOpenDetail}
-                          onBook={handleOpenShowtimes}
-                          onEdit={handleOpenEdit}
-                          onDelete={handleOpenDelete}
-                        />
-                      ))}
-                    </div>
-                    <Pagination page={movies.page} totalPages={movies.totalPages} onPageChange={handlePageChange} />
-                  </>
-                )}
-              </div>
-            </section>
-          </>
-        ) : (
+        ) : currentTab === 'cinemas' ? (
           <CinemaSection onShowToast={showToast} />
+        ) : (
+          <div className="page-container pb-14">
+            <section id="all-movies" aria-labelledby="all-movies-heading" className="pt-6 sm:pt-10">
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h1 id="all-movies-heading" className="text-2xl font-semibold tracking-tight">
+                    {isBrowsing ? 'Tất cả phim' : `Kết quả cho “${debouncedQuery}”`}
+                  </h1>
+                  <p className="mt-0.5 text-sm text-muted-foreground" aria-live="polite">
+                    {isFirstLoad ? 'Đang tải phim…' : `${pageInfo.totalElements} phim`}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <label htmlFor="movie-sort" className="text-muted-foreground">Sắp xếp</label>
+                  <select
+                    id="movie-sort"
+                    value={sort}
+                    onChange={(event) => handleSortChange(event.target.value as MovieSort)}
+                    className="min-h-9 rounded-lg border border-border bg-card px-2 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {SORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              {error ? (
+                <ErrorState message={error} onRetry={reload} />
+              ) : isFirstLoad ? (
+                <div className="movie-grid" aria-busy="true" aria-label="Đang tải phim">
+                  {Array.from({ length: 10 }, (_, index) => <MovieCardSkeleton key={index} />)}
+                </div>
+              ) : isEmpty ? (
+                <EmptyState hasQuery={!isBrowsing} onReset={() => handleQueryChange('')} onAddMovie={isAdmin ? handleOpenCreate : undefined} />
+              ) : (
+                <div className={`movie-grid transition-opacity ${isLoading && page === 0 ? 'opacity-60' : ''}`}>
+                  {movies.map((movie) => <MovieCard key={movie.id} movie={movie} actions={cardActions} />)}
+                </div>
+              )}
+
+              <div ref={sentinelRef} aria-hidden="true" />
+              {isLoading && movies.length > 0 && page > 0 && (
+                <div className="flex justify-center py-8">
+                  <LoaderCircle aria-label="Đang tải thêm phim" size={26} className="animate-spin text-muted-foreground" />
+                </div>
+              )}
+              {canLoadMore && (
+                <div className="flex justify-center pt-8">
+                  <button type="button" onClick={() => setPage((current) => current + 1)} className="btn-secondary">Tải thêm phim</button>
+                </div>
+              )}
+            </section>
+          </div>
         )}
       </main>
 
-      <footer className="border-t border-border/80 bg-card/75 py-9 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-          <p><span className="font-bold text-foreground">CineVault</span> · Trải nghiệm điện ảnh, theo cách của bạn.</p>
-          <p>© {new Date().getFullYear()} · Dữ liệu được cập nhật từ hệ thống rạp.</p>
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className="toast-enter fixed bottom-[calc(72px+env(safe-area-inset-bottom))] left-1/2 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full bg-foreground px-5 py-3 text-sm font-semibold text-background shadow-[var(--shadow-float)] md:bottom-8"
+        >
+          {toastMessage}
         </div>
-      </footer>
+      )}
 
-      {/* Movie Details Dialog */}
+      <LoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} />
+
       <MovieDetailDialog
         open={detailDialogOpen}
         movieId={movieForDetail?.id ?? null}
@@ -298,7 +301,6 @@ function App() {
         onClose={() => setSeatMapDialogOpen(false)}
       />
 
-      {/* Admin Dialogs */}
       <MovieFormDialog
         open={formDialogOpen}
         mode={formMode}
@@ -319,44 +321,32 @@ function App() {
 
 function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div role="alert" className="surface-panel rounded-3xl border-destructive/25 px-6 py-12 text-center">
-      <Film aria-hidden="true" className="mx-auto text-destructive" size={36} strokeWidth={1.5} />
-      <h2 className="mt-4 text-lg font-bold">Chưa thể tải danh sách phim</h2>
-      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-red-800">{message}</p>
+    <div role="alert" className="rounded-xl border border-border px-6 py-14 text-center">
+      <Film aria-hidden="true" className="mx-auto text-muted-foreground" size={40} strokeWidth={1.3} />
+      <h3 className="mt-4 text-lg font-semibold">Chưa tải được danh sách phim</h3>
+      <p className="mx-auto mt-1.5 max-w-sm text-sm text-muted-foreground">{message}</p>
       <button type="button" onClick={onRetry} className="btn-primary mt-5">
-        <RotateCcw aria-hidden="true" size={17} /> Thử lại
+        <RotateCcw aria-hidden="true" size={16} /> Thử lại
       </button>
     </div>
   )
 }
 
-function EmptyState({
-  hasQuery,
-  onReset,
-  onAddMovie,
-}: {
-  hasQuery: boolean
-  onReset: () => void
-  onAddMovie?: () => void
-}) {
+function EmptyState({ hasQuery, onReset, onAddMovie }: { hasQuery: boolean; onReset: () => void; onAddMovie?: () => void }) {
   return (
-    <div className="surface-panel rounded-3xl border-dashed px-6 py-14 text-center">
-      <Film aria-hidden="true" className="mx-auto text-primary/60" size={40} strokeWidth={1.4} />
-      <h2 className="mt-4 text-xl font-bold">{hasQuery ? 'Không tìm thấy phim phù hợp' : 'Chưa có phim đang chiếu'}</h2>
-      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-        {hasQuery
-          ? 'Thử một tên phim khác hoặc xóa bộ lọc để xem toàn bộ danh sách.'
-          : 'Danh sách phim sẽ xuất hiện tại đây khi được cập nhật.'}
+    <div className="rounded-xl border border-border px-6 py-14 text-center">
+      <span className="mx-auto grid size-20 place-items-center rounded-full border-2 border-foreground">
+        <Film aria-hidden="true" size={34} strokeWidth={1.4} />
+      </span>
+      <h3 className="mt-4 text-xl font-semibold">{hasQuery ? 'Không tìm thấy phim' : 'Chưa có phim nào'}</h3>
+      <p className="mx-auto mt-1.5 max-w-sm text-sm text-muted-foreground">
+        {hasQuery ? 'Thử một tên phim khác, hoặc xóa từ khóa để xem tất cả phim.' : 'Phim mới sẽ xuất hiện ở đây khi rạp cập nhật lịch chiếu.'}
       </p>
       <div className="mt-5 flex justify-center gap-3">
-        {hasQuery && (
-          <button type="button" onClick={onReset} className="btn-secondary">
-            <RotateCcw aria-hidden="true" size={17} /> Xóa bộ lọc
-          </button>
-        )}
+        {hasQuery && <button type="button" onClick={onReset} className="btn-secondary">Xóa từ khóa</button>}
         {onAddMovie && (
           <button type="button" onClick={onAddMovie} className="btn-primary">
-            <Plus aria-hidden="true" size={17} /> Thêm phim đầu tiên
+            <Plus aria-hidden="true" size={16} /> Thêm phim đầu tiên
           </button>
         )}
       </div>
