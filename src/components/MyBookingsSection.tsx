@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { cancelBooking, getMyBookings } from '../lib/booking-api'
 import type { PageResponse } from '../types/movie'
 import type { BookingDetail, BookingStatus, PaymentMethod } from '../types/showtime'
+import { Avatar, handleOf } from './Avatar'
 import { Pagination } from './Pagination'
 
 const PAGE_SIZE = 10
@@ -46,7 +47,7 @@ interface MyBookingsSectionProps {
 }
 
 export function MyBookingsSection({ onShowToast }: MyBookingsSectionProps) {
-  const { accessToken } = useAuth()
+  const { accessToken, user } = useAuth()
   const [page, setPage] = useState(0)
   const [bookings, setBookings] = useState<PageResponse<BookingDetail> | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -97,17 +98,25 @@ export function MyBookingsSection({ onShowToast }: MyBookingsSectionProps) {
   }
 
   return (
-    <section id="tickets-section" className="py-12 sm:py-16" aria-labelledby="tickets-heading">
-      <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
-        <div className="surface-panel mb-8 rounded-3xl p-5 sm:p-6">
-          <p className="section-kicker">Lịch sử đặt vé</p>
-          <h2 id="tickets-heading" className="mt-1 text-2xl font-extrabold tracking-tight sm:text-3xl">
-            Vé của tôi
-          </h2>
-          {bookings && (
-            <p className="mt-1.5 text-sm text-muted-foreground">{bookings.totalElements} đơn đặt vé</p>
-          )}
-        </div>
+    <section id="tickets-section" className="scroll-mt-16 pb-12 pt-6 md:pt-10" aria-labelledby="tickets-heading">
+      <div className="mx-auto max-w-[935px] px-4 sm:px-6">
+        {user && (
+          <header className="mb-8 flex items-center gap-6 border-b border-border pb-8 sm:gap-20 sm:px-12">
+            <span className="story-ring">
+              <span className="story-ring-inner bg-card">
+                <Avatar email={user.email} size="lg" />
+              </span>
+            </span>
+            <div className="min-w-0">
+              <h2 id="tickets-heading" className="truncate text-xl" title={user.email}>{handleOf(user.email)}</h2>
+              <p className="mt-3 text-sm">
+                <strong className="font-semibold">{bookings?.totalElements ?? 0}</strong> đơn đặt vé
+              </p>
+              <p className="mt-3 text-sm font-semibold">Vé của tôi</p>
+              <p className="text-sm text-muted-foreground">Vé đã thanh toán, đơn đang giữ ghế và các đơn đã hủy.</p>
+            </div>
+          </header>
+        )}
 
         {error && (
           <div role="alert" className="mb-6 flex items-start justify-between gap-3 rounded-2xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-destructive">
@@ -127,7 +136,7 @@ export function MyBookingsSection({ onShowToast }: MyBookingsSectionProps) {
             <p className="mt-4 text-sm font-semibold text-muted-foreground">Đang tải vé của bạn…</p>
           </div>
         ) : bookings && bookings.content.length === 0 ? (
-          <div className="surface-panel rounded-3xl px-5 py-14 text-center">
+          <div className="surface-panel rounded-xl px-5 py-14 text-center">
             <Ticket aria-hidden="true" className="mx-auto text-muted-foreground" size={40} />
             <h3 className="mt-3 text-lg font-bold">Bạn chưa đặt vé nào</h3>
             <p className="mt-1.5 text-sm text-muted-foreground">Chọn một bộ phim và suất chiếu để đặt vé đầu tiên.</p>
@@ -138,7 +147,7 @@ export function MyBookingsSection({ onShowToast }: MyBookingsSectionProps) {
               const status = displayStatus(booking, now)
               const style = STATUS_STYLES[status]
               return (
-                <li key={booking.bookingId} className="surface-panel flex flex-col gap-4 rounded-3xl p-4 sm:flex-row sm:p-5">
+                <li key={booking.bookingId} className="surface-panel flex flex-col gap-4 rounded-xl p-4 sm:flex-row sm:p-5">
                   <div className="hidden h-32 w-22 shrink-0 overflow-hidden rounded-2xl bg-muted sm:block">
                     {booking.moviePosterUrl ? (
                       <img src={booking.moviePosterUrl} alt="" className="size-full object-cover" loading="lazy" />
@@ -169,7 +178,7 @@ export function MyBookingsSection({ onShowToast }: MyBookingsSectionProps) {
 
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {booking.seats.map((seat) => (
-                        <span key={seat.seatId} className="rounded-lg border border-primary/30 bg-card px-2 py-0.5 text-xs font-bold text-primary">
+                        <span key={seat.seatId} className="rounded-lg border border-border bg-muted px-2 py-0.5 text-xs font-semibold text-foreground">
                           {seat.rowLabel}{seat.seatNumber}
                         </span>
                       ))}
@@ -189,7 +198,7 @@ export function MyBookingsSection({ onShowToast }: MyBookingsSectionProps) {
                   </div>
 
                   <div className="flex items-center justify-between gap-3 border-t border-border/70 pt-3 sm:flex-col sm:items-end sm:justify-between sm:border-0 sm:pt-0">
-                    <p className="text-xl font-extrabold text-primary">{currencyFormatter.format(Number(booking.totalAmount))}</p>
+                    <p className="text-lg font-bold">{currencyFormatter.format(Number(booking.totalAmount))}</p>
                     {status === 'PENDING' && (
                       <button
                         type="button"
