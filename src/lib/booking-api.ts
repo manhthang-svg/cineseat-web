@@ -92,6 +92,39 @@ export async function payBooking(
   return result.data
 }
 
+export interface VnpayPayment {
+  bookingId: number
+  txnRef: string
+  paymentUrl: string
+  expiresAt: string
+}
+
+/** Creates a VNPay sandbox payment for a PENDING booking; the caller redirects to paymentUrl. */
+export async function createVnpayPayment(accessToken: string, bookingId: number): Promise<VnpayPayment> {
+  const response = await fetch(`${API_BASE_URL}/bookings/${bookingId}/vnpay`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: await authHeaders(accessToken),
+  })
+
+  if (!response.ok) throw await parseBookingError(response, 'Không thể tạo thanh toán VNPay. Vui lòng thử lại.')
+
+  const result = (await response.json()) as ApiResponse<VnpayPayment>
+  return result.data
+}
+
+export async function getMyBooking(accessToken: string, bookingId: number): Promise<BookingDetail> {
+  const response = await fetch(`${API_BASE_URL}/bookings/${bookingId}`, {
+    credentials: 'include',
+    headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+  })
+
+  if (!response.ok) throw await parseBookingError(response, 'Không thể tải đơn đặt vé.')
+
+  const result = (await response.json()) as ApiResponse<BookingDetail>
+  return result.data
+}
+
 export async function getMyBookings(
   accessToken: string,
   page: number,

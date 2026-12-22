@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
-import { BookingError, cancelBooking, createBooking, payBooking } from '../lib/booking-api'
+import { BookingError, cancelBooking, createBooking, createVnpayPayment, payBooking } from '../lib/booking-api'
 import { getShowtimeSeatMap } from '../lib/showtime-api'
 import type { Booking, PaymentMethod, ShowtimeSeat, ShowtimeSeatMap } from '../types/showtime'
 
@@ -25,9 +25,10 @@ interface ShowtimeSeatMapDialogProps {
 }
 
 const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
-  { value: 'E_WALLET', label: 'Ví điện tử' },
-  { value: 'CREDIT_CARD', label: 'Thẻ tín dụng' },
-  { value: 'BANK_TRANSFER', label: 'Chuyển khoản' },
+  { value: 'VNPAY', label: 'VNPay (sandbox)' },
+  { value: 'E_WALLET', label: 'Ví điện tử (giả lập)' },
+  { value: 'CREDIT_CARD', label: 'Thẻ tín dụng (giả lập)' },
+  { value: 'BANK_TRANSFER', label: 'Chuyển khoản (giả lập)' },
 ]
 
 function formatCountdown(ms: number): string {
@@ -76,7 +77,7 @@ export function ShowtimeSeatMapDialog({
   const [isReleasing, setIsReleasing] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('E_WALLET')
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('VNPAY')
   const [simulateFailure, setSimulateFailure] = useState(false)
   const [isPaying, setIsPaying] = useState(false)
 
@@ -246,6 +247,17 @@ export function ShowtimeSeatMapDialog({
 
     setIsPaying(true)
     setActionError(null)
+    if (paymentMethod === 'VNPAY') {
+      try {
+        const payment = await createVnpayPayment(accessToken, hold.bookingId)
+        // Leave the page on purpose: the booking stays PENDING until VNPay's IPN confirms it.
+        window.location.assign(payment.paymentUrl)
+      } catch (payError: unknown) {
+        setActionError(payError instanceof Error ? payError.message : 'Không thể tạo thanh toán VNPay.')
+        setIsPaying(false)
+      }
+      return
+    }
     try {
       setHold(await payBooking(accessToken, hold.bookingId, paymentMethod, simulateFailure))
       await refreshSeatMap()
@@ -498,6 +510,11 @@ export function ShowtimeSeatMapDialog({
                     ))}
                   </select>
                 </label>
+                {paymentMethod === 'VNPAY' ? (
+                  <span className="text-muted-foreground">
+                    Thẻ test NCB: 9704198526191432198 · NGUYEN VAN A · 07/15 · OTP 123456
+                  </span>
+                ) : (
                 <label className="flex items-center gap-2 text-muted-foreground">
                   <input
                     type="checkbox"
@@ -508,6 +525,7 @@ export function ShowtimeSeatMapDialog({
                   />
                   Giả lập thanh toán thất bại
                 </label>
+                )}
               </div>
             )}
 
