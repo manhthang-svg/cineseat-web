@@ -31,6 +31,7 @@ const STATUS_STYLES: Record<BookingStatus, { label: string; className: string }>
 }
 
 const PAYMENT_LABELS: Record<PaymentMethod, string> = {
+  VNPAY: 'VNPay',
   E_WALLET: 'Ví điện tử',
   CREDIT_CARD: 'Thẻ tín dụng',
   BANK_TRANSFER: 'Chuyển khoản',

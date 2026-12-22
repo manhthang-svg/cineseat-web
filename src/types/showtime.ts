@@ -39,7 +39,7 @@ export interface ShowtimeSeat {
 
 export type BookingStatus = 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED'
 
-export type PaymentMethod = 'E_WALLET' | 'CREDIT_CARD' | 'BANK_TRANSFER'
+export type PaymentMethod = 'VNPAY' | 'E_WALLET' | 'CREDIT_CARD' | 'BANK_TRANSFER'
 
 /**
  * Response of POST /bookings: the seats are held for this booking until `expiresAt`.
